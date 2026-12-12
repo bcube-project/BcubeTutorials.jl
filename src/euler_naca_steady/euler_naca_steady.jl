@@ -13,7 +13,10 @@ using Roots
 using SparseArrays
 using Profile
 using InteractiveUtils
-using OrdinaryDiffEq
+using OrdinaryDiffEqNonlinearSolve: NLNewton
+using OrdinaryDiffEqSDIRK: ImplicitEuler
+using SciMLBase: CallbackSet, DiscreteCallback, NoInit, ODEFunction, ODEProblem
+using SciMLBase: derivative_discontinuity!, get_tmp_cache, isinplace, solve
 using ADTypes: AutoForwardDiff, AutoSparse, KnownJacobianSparsityDetector
 using DifferentiationInterface: Constant, jacobian!, prepare_jacobian
 using ForwardDiff
@@ -550,7 +553,7 @@ function update_cache!(integrator)
 end
 
 function output_vtk(integrator)
-    u_modified!(integrator, false)
+    derivative_discontinuity!(integrator, false)
     mesh = get_mesh(get_domain(integrator.p.params.dΩ))
     q = FEFunction(integrator.p.Q, integrator.u)
     counter = integrator.p.counter
@@ -563,7 +566,7 @@ function output_vtk(integrator)
 end
 
 function condition_steadystate(integrator, abstol, reltol, min_t)
-    u_modified!(integrator, false)
+    derivative_discontinuity!(integrator, false)
     if isinplace(integrator.sol.prob)
         testval = first(get_tmp_cache(integrator))
         @. testval = (integrator.u - integrator.uprev) / (integrator.t - integrator.tprev)
