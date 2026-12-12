@@ -490,8 +490,8 @@ function steady_solve!(Q, V, q, mesh, params, cache, vtk, deg)
         jac_prototype = sparsity_pattern,
     )
 
-    Tfinal      = Inf
-    problem     = ODEProblem(ode, q0, (0.0, Tfinal), ode_params)
+    Tfinal  = Inf
+    problem = ODEProblem(ode, q0, (0.0, Tfinal), ode_params)
     # Reuse the symbolic factorization only while the Newton matrix pattern is unchanged.
     timestepper = ImplicitEuler(;
         linsolve = UMFPACKFactorization(; check_pattern = true),
