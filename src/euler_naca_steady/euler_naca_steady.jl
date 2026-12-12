@@ -14,7 +14,10 @@ using SparseArrays
 using Profile
 using InteractiveUtils
 using OrdinaryDiffEq
-using SparseDiffTools
+using ADTypes: AutoForwardDiff, AutoSparse, KnownJacobianSparsityDetector
+using DifferentiationInterface: Constant, jacobian!, prepare_jacobian
+using ForwardDiff
+using SparseMatrixColorings: GreedyColoringAlgorithm, ncolors
 using DiffEqCallbacks
 
 const is_tested = get(ENV, "TestMode", "false") == "true" #src
@@ -445,7 +448,8 @@ function steady_solve!(Q, V, q, mesh, params, cache, vtk, deg)
     ode_params =
         (Q = Q, V = V, params = params, cache = cache, counter = counter, vtk = vtk)
 
-    rhs!(dq, q, p, t) = dq .= compute_residual(q, p.Q, p.V, p.params)
+    residual(q, p) = compute_residual(q, p.Q, p.V, p.params)
+    rhs!(dq, q, p, t) = dq .= residual(q, p)
 
     # compute sparsity pattern and coloring
     println("computing jacobian cache...")
@@ -463,15 +467,22 @@ function steady_solve!(Q, V, q, mesh, params, cache, vtk, deg)
     sparsity_pattern = Bcube.build_jacobian_sparsity_pattern(Q, mesh)
     println("sparsity pattern computed !")
     display(sparsity_pattern)
-    colors = matrix_colors(sparsity_pattern)
+    backend = AutoSparse(
+        AutoForwardDiff();
+        sparsity_detector = KnownJacobianSparsityDetector(sparsity_pattern),
+        coloring_algorithm = GreedyColoringAlgorithm(),
+    )
+    jac_prep = prepare_jacobian(residual, backend, q0, Constant(ode_params))
     println("coloring done!")
-    @show maximum(colors)
+    @show ncolors(jac_prep)
+
+    jac!(J, q, p, t) = jacobian!(residual, J, jac_prep, backend, q, Constant(p))
 
     ode = ODEFunction(
         rhs!;
         mass_matrix = Bcube.build_mass_matrix(Q, V, params.dΩ),
+        jac = jac!,
         jac_prototype = sparsity_pattern,
-        colorvec = colors,
     )
 
     Tfinal      = Inf
@@ -553,7 +564,7 @@ end
 
 function condition_steadystate(integrator, abstol, reltol, min_t)
     u_modified!(integrator, false)
-    if DiffEqBase.isinplace(integrator.sol.prob)
+    if isinplace(integrator.sol.prob)
         testval = first(get_tmp_cache(integrator))
         @. testval = (integrator.u - integrator.uprev) / (integrator.t - integrator.tprev)
     else
