@@ -7,6 +7,7 @@ using BcubeGmsh
 using BcubeVTK
 using WriteVTK # for write_vtk_bnd_discontinuous (VTKPointData, VTKCellData)
 using LinearAlgebra
+using LinearSolve: UMFPACKFactorization
 using StaticArrays
 using BenchmarkTools
 using Roots
@@ -16,7 +17,7 @@ using InteractiveUtils
 using OrdinaryDiffEqNonlinearSolve: NLNewton
 using OrdinaryDiffEqSDIRK: ImplicitEuler
 using SciMLBase: CallbackSet, DiscreteCallback, NoInit, ODEFunction, ODEProblem
-using SciMLBase: derivative_discontinuity!, get_tmp_cache, isinplace, solve
+using SciMLBase: NoSpecialize, derivative_discontinuity!, get_tmp_cache, isinplace, solve
 using ADTypes: AutoForwardDiff, AutoSparse, KnownJacobianSparsityDetector
 using DifferentiationInterface: Constant, jacobian!, prepare_jacobian
 using ForwardDiff
@@ -481,7 +482,8 @@ function steady_solve!(Q, V, q, mesh, params, cache, vtk, deg)
 
     jac!(J, q, p, t) = jacobian!(residual, J, jac_prep, backend, q, Constant(p))
 
-    ode = ODEFunction(
+    # Keep the finite-element callbacks out of the integrator's type specialization.
+    ode = ODEFunction{true, NoSpecialize}(
         rhs!;
         mass_matrix = Bcube.build_mass_matrix(Q, V, params.dΩ),
         jac = jac!,
@@ -490,7 +492,11 @@ function steady_solve!(Q, V, q, mesh, params, cache, vtk, deg)
 
     Tfinal      = Inf
     problem     = ODEProblem(ode, q0, (0.0, Tfinal), ode_params)
-    timestepper = ImplicitEuler(; nlsolve = NLNewton(; max_iter = 20))
+    # Reuse the symbolic factorization only while the Newton matrix pattern is unchanged.
+    timestepper = ImplicitEuler(;
+        linsolve = UMFPACKFactorization(; check_pattern = true),
+        nlsolve = NLNewton(; max_iter = 20),
+    )
 
     cb_cache  = DiscreteCallback(always_true, update_cache!; save_positions = (false, false))
     cb_vtk    = DiscreteCallback(always_true, output_vtk; save_positions = (false, false))
